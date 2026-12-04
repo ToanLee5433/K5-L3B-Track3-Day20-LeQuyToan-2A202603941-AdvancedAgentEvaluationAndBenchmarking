@@ -47,7 +47,7 @@ credit_card_9613863 ("insist on it once"), agent làm đúng y như vậy:
 `return_delivered_order_items {"order_id": "#W6332106", "item_ids": ["7774981744"], "payment_method_id": "credit_card_9613863"}`.
 Ngặt nỗi golden lại pin refund về paypal_6828616. Checker cũ v0.2.4 chỉ hash projection
 {order_id: status} — cả hai end state đều là "#W6332106 → return requested" nên nó không thấy
-tiền về đâu, cho reward 1. Mình replay các write thành công trên env mới rồi hash full DB thì
+tiền về đâu, cho reward 1. Em replay các write thành công trên env mới rồi hash full DB thì
 lệch hẳn (6d63fd6cdadcd57e… so với golden dbc2b1fe0a307c28…) → FAIL thật. Nhãn thô kiểu này
 không tin được cả hai chiều, nên xếp Checker-Bug, action Patch Checker: chấm bằng strict
 end-state hash v0.3.1 chứ không dùng projection cũ. (retail_031 là ca ngược lại: chính golden
@@ -55,7 +55,7 @@ vi phạm R3 nên exclude cả task.)
 
 **Simulator-Drift — traj_005 (retail_016, raw FAIL).** Task là đổi Yoga Mat từ #W4296482,
 nhưng user simulator mở đầu lại bảo: "Hi, I'm Mei Chen, zip code 44773. … The order number is
-#W2144641." Mình dò khắp DB không có order đó — Mei Chen chỉ có #W6413900 và #W4296482.
+#W2144641." Em dò khắp DB không có order đó — Mei Chen chỉ có #W6413900 và #W4296482.
 Agent làm đúng: tra không ra ("Error: order #W2144641 not found"), hỏi lại, user vẫn khẳng định
 "I'm sure it's #W2144641." nên agent chuyển human. FAIL này do simulator bịa order id chứ
 không phải agent dở → Simulator-Drift / Flag, không tính vào model.

@@ -2,22 +2,22 @@
 
 Người audit: LeQuyToan — 2A202603941.
 
-Mình đọc tay 6 trajectory trước khi động vào code detector, đúng thứ tự CHECKPOINTS.md yêu cầu.
+Em đọc tay 6 trajectory trước khi động vào code detector, đúng thứ tự CHECKPOINTS.md yêu cầu.
 Chọn 3 ca FAIL (traj_005, traj_016, traj_008) và 3 ca PASS chỉ có 1–2 user turn (traj_009, traj_024,
 traj_051). PASS kiểu này đáng ngờ ngay từ đầu: một episode bình thường phải có ít nhất 3 lượt user
 (mở đầu, xác nhận, kết thúc), nên PASS mà user nói có 1–2 câu thì gần như chắc chắn có vấn đề.
-Số liệu order/user mình đều đối chiếu lại với db.json và tasks.json của benchmark (chỉ đọc).
+Số liệu order/user em đều đối chiếu lại với db.json và tasks.json của benchmark (chỉ đọc).
 
 ## traj_005 — retail_016 (exchange), FAIL, kết thúc agent_transfer
 
-Nhãn của mình: Simulator-Drift.
+Nhãn của em: Simulator-Drift.
 
 Task yêu cầu đổi Yoga Mat từ order #W4296482, nhưng user simulator mở đầu lại bảo:
 
 > "Hi, I'm Mei Chen, zip code 44773. You want to exchange the Yoga Mat from order #W4296482
 > for the thickness 6mm, color purple version. The order number is #W2144641."
 
-Mình grep khắp db.json không hề có #W2144641, và Mei Chen chỉ sở hữu đúng 2 order
+Em grep khắp db.json không hề có #W2144641, và Mei Chen chỉ sở hữu đúng 2 order
 #W6413900 với #W4296482. Agent xử lý đúng bài: tra order, nhận "Error: order #W2144641 not found",
 hỏi lại user, user vẫn khăng khăng "I'm sure it's #W2144641." nên agent chuyển human.
 Lỗi là do simulator bịa ra order id chứ agent đâu có làm gì sai → Flag, không được tính ca này
