@@ -168,8 +168,38 @@ def verify_pilot(out_dir: str | Path, expected_tasks: int = 3) -> list[str]:
         (report the offending task_id/trial/attempt);
       * no record ended with an environment problem: status 'error' or termination_reason 'infra_error'.
     """
-    # TODO(Pre-flight 3 – pilot check): implement the pilot checks listed in the docstring
-    raise NotImplementedError("TODO(Pre-flight 3 – pilot check)")
+    problems: list[str] = []
+    results = Path(out_dir) / "results.jsonl"
+    if not results.is_file():
+        return [f"missing {results.name} in {out_dir}"]
+    recs = read_jsonl(results)
+    task_ids = {r.get("task_id") for r in recs}
+    if len(task_ids) != expected_tasks:
+        problems.append(f"expected {expected_tasks} distinct task ids, found {len(task_ids)}")
+    fresh = fresh_db_hash()
+    for r in recs:
+        where = f"{r.get('task_id')}/trial {r.get('trial')}/attempt {r.get('attempt')}"
+        for field, typ in PILOT_REQUIRED.items():
+            if field not in r:
+                problems.append(f"{where}: missing field '{field}'")
+            elif not isinstance(r[field], typ):
+                problems.append(f"{where}: field '{field}' has wrong type {type(r[field]).__name__}")
+        if r.get("status") not in {"pass", "fail", "error"}:
+            problems.append(f"{where}: invalid status {r.get('status')!r}")
+        agent = r.get("agent_tokens") or {}
+        for key in ("input", "cached_input", "output"):
+            if not isinstance(agent.get(key), int):
+                problems.append(f"{where}: agent_tokens.{key} missing or not an int")
+        sim = r.get("sim_tokens") or {}
+        for key in ("input", "output"):
+            if not isinstance(sim.get(key), int):
+                problems.append(f"{where}: sim_tokens.{key} missing or not an int")
+        if r.get("initial_db_hash") != fresh:
+            problems.append(f"{where}: dirty initial DB (initial_db_hash != fresh DB hash)")
+        if r.get("status") == "error" or r.get("termination_reason") == "infra_error":
+            problems.append(f"{where}: environment problem (status={r.get('status')}, "
+                            f"termination_reason={r.get('termination_reason')})")
+    return problems
 
 
 def should_fallback(health_events: list[dict], spent_usd: float, budget_usd: float,
@@ -184,5 +214,26 @@ def should_fallback(health_events: list[dict], spent_usd: float, budget_usd: flo
     Return (decision, reason) where reason is a short English sentence that mentions the longest streak in
     minutes (1 decimal) or the budget figures.
     """
-    # TODO(Pre-flight 4 – fallback rule): decide whether to switch to BFCL multi-turn
-    raise NotImplementedError("TODO(Pre-flight 4 – fallback rule)")
+    events = sorted(health_events, key=lambda e: datetime.fromisoformat(e["ts"]))
+    longest_min, streak_start, streak_end = 0.0, None, None
+    for e in events:
+        ts = datetime.fromisoformat(e["ts"])
+        if not e["ok"]:
+            if streak_start is None:
+                streak_start = ts
+            streak_end = ts
+        elif streak_start is not None:
+            longest_min = max(longest_min, (streak_end - streak_start).total_seconds() / 60.0)
+            streak_start = streak_end = None
+    if streak_start is not None:
+        longest_min = max(longest_min, (streak_end - streak_start).total_seconds() / 60.0)
+    over_budget = spent_usd > budget_usd
+    if longest_min > window_min:
+        return True, (f"User-simulator API failing continuously for {longest_min:.1f} min "
+                      f"(> {window_min:.1f} min window) — switch to BFCL multi-turn.")
+    if over_budget:
+        return True, (f"Spend {spent_usd:.2f} USD exceeded the budget {budget_usd:.2f} USD "
+                      f"(longest simulator failure streak {longest_min:.1f} min) — switch to BFCL multi-turn.")
+    return False, (f"Longest simulator failure streak {longest_min:.1f} min "
+                   f"(<= {window_min:.1f} min window); spend {spent_usd:.2f} of {budget_usd:.2f} USD "
+                   f"within budget — stay on tau2-bench retail.")
