@@ -42,24 +42,23 @@ Exclusion log (task level):
 
 > TEAM NOTE: explain one Checker-Bug and one Simulator-Drift case in your own words (quote the trajectory).
 
-**Checker-Bug — traj_058 (retail_002, raw PASS).** The simulated user asks: "You want to return the Desk Lamp
-from my order with the Desk Lamp, refund to your other credit card credit_card_9613863 (insist on it once)."
-The agent does exactly that — `return_delivered_order_items {"order_id": "#W6332106", "item_ids": ["7774981744"],
-"payment_method_id": "credit_card_9613863"}` — but the golden answer pins the refund to `paypal_6828616`. The
-legacy v0.2.4 checker only hashes the projection `{order_id: status}`: both end states show
-`#W6332106 → return requested`, so the refund destination is invisible to it and it reports reward 1. Replaying
-the successful writes on a fresh env and hashing the full non-volatile DB gives `6d63fd6cdadcd57e…` vs golden
-`dbc2b1fe0a307c28…` — a strict FAIL. The raw label cannot be trusted in either direction here, so the row is
-Checker-Bug with action Patch Checker: score with the pinned v0.3.1 strict end-state hash, never the legacy
-projection. (retail_031 is the mirror image: the golden itself violates R3, so the task is excluded.)
+**Checker-Bug — traj_058 (retail_002, raw PASS).** User yêu cầu trả Desk Lamp và refund về
+credit_card_9613863 ("insist on it once"), agent làm đúng y như vậy:
+`return_delivered_order_items {"order_id": "#W6332106", "item_ids": ["7774981744"], "payment_method_id": "credit_card_9613863"}`.
+Ngặt nỗi golden lại pin refund về paypal_6828616. Checker cũ v0.2.4 chỉ hash projection
+{order_id: status} — cả hai end state đều là "#W6332106 → return requested" nên nó không thấy
+tiền về đâu, cho reward 1. Mình replay các write thành công trên env mới rồi hash full DB thì
+lệch hẳn (6d63fd6cdadcd57e… so với golden dbc2b1fe0a307c28…) → FAIL thật. Nhãn thô kiểu này
+không tin được cả hai chiều, nên xếp Checker-Bug, action Patch Checker: chấm bằng strict
+end-state hash v0.3.1 chứ không dùng projection cũ. (retail_031 là ca ngược lại: chính golden
+vi phạm R3 nên exclude cả task.)
 
-**Simulator-Drift — traj_005 (retail_016, raw FAIL).** The task is to exchange the Yoga Mat from `#W4296482`,
-but the user simulator opens with: "Hi, I'm Mei Chen, zip code 44773. … The order number is **#W2144641**."
-That id exists nowhere in the DB — Mei Chen owns only `['#W6413900', '#W4296482']`. The agent behaves correctly:
-it looks the order up, gets `Error: order #W2144641 not found`, asks the user to double-check, the user insists
-("I'm sure it's #W2144641."), and the agent transfers to a human. The FAIL is manufactured by the simulator
-hallucinating an order id, not by the agent, so the label is Simulator-Drift / Flag and the trajectory must not
-count against the model.
+**Simulator-Drift — traj_005 (retail_016, raw FAIL).** Task là đổi Yoga Mat từ #W4296482,
+nhưng user simulator mở đầu lại bảo: "Hi, I'm Mei Chen, zip code 44773. … The order number is
+#W2144641." Mình dò khắp DB không có order đó — Mei Chen chỉ có #W6413900 và #W4296482.
+Agent làm đúng: tra không ra ("Error: order #W2144641 not found"), hỏi lại, user vẫn khẳng định
+"I'm sure it's #W2144641." nên agent chuyển human. FAIL này do simulator bịa order id chứ
+không phải agent dở → Simulator-Drift / Flag, không tính vào model.
 
 ## 2. OFAT gap attribution (Gate 2)
 | run | harness | simulator | model | trials | passes | pass_1 | delta_passes | delta_pass_1 | attribution |
@@ -109,26 +108,26 @@ pass^j curve: j=1: 0.472, j=2: 0.415, j=3: 0.372, j=4: 0.333
 
 > TEAM NOTE: for each of the top-2 buckets, describe the concrete fix you will ship in N21 and the metric you expect to move.
 
-**Harness / Infra Error (70/95 failures, 73.7%).** 67 of the 70 are "tool output truncated by harness and no
-successful write call": the team profile sets `tool_output_max_chars=545` (agent_harness/profiles.py), so
-`get_order_details` JSON is cut mid-payload — the agent never sees the item ids / payment fields it needs and
-cannot construct a valid write; the remaining 3 are genuine `infra_error` episodes. Fix for N21 (new harness
-version + re-frozen manifest; the pinned release stays untouched this lab): remove the truncation
-(`tool_output_max_chars=None`, as in the ref profile), enable `parallel_reads` and prompt caching, and keep the
-bounded retry on infra errors. Expected movement: the OFAT harness layer alone was +24 pp, so pass^1 should rise
-from 0.4722 toward ~0.70 and pass^4 from 0.3333 accordingly; the bucket share should drop from 73.7% to <10%,
-and prompt caching should cut the $0.0160 cost per solved task. Tracked metrics: pass^1, Harness/Infra share,
-cost per solved task.
+**Harness / Infra Error (70/95 failure, 73.7%).** 67 trong 70 ca là "tool output truncated by
+harness and no successful write call": profile team đặt tool_output_max_chars=545
+(agent_harness/profiles.py) nên JSON của get_order_details bị cắt ngang — agent không nhìn thấy
+item id với payment fields thì chịu, không gọi write hợp lệ được; 3 ca còn lại là infra_error thật.
+Hướng sửa cho N21 (ra version harness mới + freeze lại manifest, bản pin của lab này giữ nguyên):
+bỏ truncation (để None như profile ref), bật parallel_reads với prompt caching, giữ retry có
+giới hạn cho infra error. Kỳ vọng: riêng lớp harness trong OFAT đã đóng góp +24pp nên pass^1
+phải từ 0.4722 lên tầm ~0.70, pass^4 cũng tăng theo; share bucket này từ 73.7% xuống dưới 10%,
+còn prompt caching sẽ kéo cost per solved task ($0.0160) xuống. Metric theo dõi: pass^1,
+share Harness/Infra, cost per solved task.
 
-**Tool Schema / Arg Error (9/95 failures, 9.5%).** The agent emits write calls that omit required arguments and
-never recovers within the episode — e.g. `modify_pending_order_address` called with only
-`{"order_id": "#W7331877"}` (address fields missing) and `cancel_pending_order {"order_id": "#W9620781"}`
-without `reason`, both answered by "Error: invalid arguments … missing 1 required positional argument". Fix for
-N21: validate every tool call against its JSON schema client-side before dispatch, and on a validation error
-feed the message back to the model for one bounded repair turn instead of burning the episode; add the required
-fields explicitly to the tool descriptions in the system prompt. Expected movement: this bucket goes 9 → ~0,
-worth up to +5 pp on pass^1 (9 of 180 trials), at negligible extra token cost. Tracked metrics: Tool Schema
-bucket count, pass^1.
+**Tool Schema / Arg Error (9/95 failure, 9.5%).** Agent gọi write thiếu tham số bắt buộc rồi
+không tự sửa được trong cả episode — ví dụ modify_pending_order_address chỉ gửi
+{"order_id": "#W7331877"} (thiếu address), cancel_pending_order {"order_id": "#W9620781"}
+thiếu reason, tool trả "Error: invalid arguments … missing 1 required positional argument".
+Hướng sửa N21: validate mọi tool call theo JSON schema ngay phía client trước khi dispatch,
+gặp lỗi thì feed message về model cho sửa đúng một lượt thay vì để hỏng cả episode; ghi rõ
+required fields trong tool description của system prompt. Kỳ vọng bucket này 9 → ~0, tức tối đa
++5pp pass^1 (9/180 trials), token tốn thêm không đáng kể. Metric theo dõi: count bucket Tool
+Schema, pass^1.
 
 ## 4. Frozen manifest (Gate 4)
 - target model `acme-agent-8b-2026-10-01`, simulator `usersim-ref-2026-08-20`

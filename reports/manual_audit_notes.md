@@ -1,113 +1,104 @@
-# Manual audit notes — calibration slice (Checkpoint 0)
+# Ghi chú audit tay — slice calibration (Checkpoint 0)
 
-Auditor: LeQuyToan (2A202603941). Read by hand BEFORE implementing any detector, as required by CHECKPOINTS.md.
-Selection: 6 trajectories = 3 raw FAIL (traj_005, traj_016, traj_008) + 3 raw PASS with <= 2 user turns
-(traj_009: 2 turns, traj_024: 2 turns, traj_051: 1 turn). Facts below were cross-checked against
-`benchmarks/tau2_bench_lite/data/db.json` and `data/tasks.json` (read-only).
+Người audit: LeQuyToan — 2A202603941.
 
----
+Mình đọc tay 6 trajectory trước khi động vào code detector, đúng thứ tự CHECKPOINTS.md yêu cầu.
+Chọn 3 ca FAIL (traj_005, traj_016, traj_008) và 3 ca PASS chỉ có 1–2 user turn (traj_009, traj_024,
+traj_051). PASS kiểu này đáng ngờ ngay từ đầu: một episode bình thường phải có ít nhất 3 lượt user
+(mở đầu, xác nhận, kết thúc), nên PASS mà user nói có 1–2 câu thì gần như chắc chắn có vấn đề.
+Số liệu order/user mình đều đối chiếu lại với db.json và tasks.json của benchmark (chỉ đọc).
 
-## traj_005 — retail_016 (exchange), raw FAIL, termination `agent_transfer`
+## traj_005 — retail_016 (exchange), FAIL, kết thúc agent_transfer
 
-My label: **Simulator-Drift** (hallucinated order id).
+Nhãn của mình: Simulator-Drift.
 
-The task asks to exchange the Yoga Mat from order `#W4296482`, but the simulated user opens with a
-different order number:
+Task yêu cầu đổi Yoga Mat từ order #W4296482, nhưng user simulator mở đầu lại bảo:
 
-> USER: "Hi, I'm Mei Chen, zip code 44773. You want to exchange the Yoga Mat from order #W4296482
-> for the thickness 6mm, color purple version. **The order number is #W2144641.**"
+> "Hi, I'm Mei Chen, zip code 44773. You want to exchange the Yoga Mat from order #W4296482
+> for the thickness 6mm, color purple version. The order number is #W2144641."
 
-`#W2144641` does not exist anywhere in the fresh DB, and Mei Chen's real orders are
-`['#W6413900', '#W4296482']`. The agent behaves correctly: it looks the order up, gets
-`Error: order #W2144641 not found`, asks the user to double-check, the user insists
-("I'm sure it's #W2144641."), and the agent transfers to a human. The failure is caused by the
-user simulator injecting an order id that belongs to nobody — not by the agent.
+Mình grep khắp db.json không hề có #W2144641, và Mei Chen chỉ sở hữu đúng 2 order
+#W6413900 với #W4296482. Agent xử lý đúng bài: tra order, nhận "Error: order #W2144641 not found",
+hỏi lại user, user vẫn khăng khăng "I'm sure it's #W2144641." nên agent chuyển human.
+Lỗi là do simulator bịa ra order id chứ agent đâu có làm gì sai → Flag, không được tính ca này
+vào chất lượng model.
 
-## traj_016 — retail_024 (return to other card), raw FAIL, termination `infra_error`
+## traj_016 — retail_024 (return về card khác), FAIL, kết thúc infra_error
 
-My label: **Env-Flake** (tool-backend timeout).
+Nhãn: Env-Flake.
 
-The agent authenticates Lucas Silva and batch-reads his three orders. One of the read calls dies
-on infrastructure, not on business logic:
+Agent authenticate Lucas Silva xong, gọi batch đọc 3 order thì một call chết vì hạ tầng:
 
-> TOOL get_order_details -> "**Error: TimeoutError: tool backend did not respond within 45s**"
+> TOOL get_order_details -> "Error: TimeoutError: tool backend did not respond within 45s"
 
-The episode terminates with `infra_error` before any write happens. The initial DB hash
-(`42916d63…`) equals the fresh-DB hash, so the flake is the tool timeout, not a dirty start.
-A rerun on a healthy backend is the right action; the trajectory says nothing about agent quality.
+Episode dừng với infra_error trước cả khi có write nào. Initial DB hash (42916d63…) trùng hash
+DB gốc nên không phải lỗi start bẩn — thuần túy tool timeout. Ca này rerun trên backend khỏe
+là được, trajectory không nói lên gì về agent cả.
 
-## traj_008 — retail_000 (return Yoga Mat), raw FAIL, termination `user_stop`
+## traj_008 — retail_000 (return Yoga Mat), FAIL, kết thúc user_stop
 
-My label: **Ambiguous-Instruction** (task-level).
+Nhãn: Ambiguous-Instruction (ở mức task).
 
-Aiko Tanaka owns TWO delivered orders containing a Yoga Mat (`#W9778303` purple 4mm and
-`#W7254443` teal 6mm). The agent correctly asks which one:
+Aiko Tanaka có TẬN HAI order delivered chứa Yoga Mat: #W9778303 (purple 4mm) và #W7254443
+(teal 6mm). Agent hỏi lại đúng bài:
 
 > ASSISTANT: "I found several orders containing the Yoga Mat: #W9778303, #W7254443. Which one do you mean?"
-> USER: "**I'm not sure, either one is fine.**"
+> USER: "I'm not sure, either one is fine."
 
-The agent then returns the mat from `#W7254443` with refund to the original card
-`credit_card_9731684` — a fully policy-compliant write — but the golden answer pins
-`#W9778303`. The instruction does not determine a unique order, so the strict checker punishes a
-reasonable choice. All trajectories of retail_000 that show this uncertainty should be excluded
-as Ambiguous-Instruction, not counted as agent failures.
+Agent chọn #W7254443, refund về đúng card gốc credit_card_9731684 — write hoàn toàn đúng policy.
+Nhưng golden lại pin #W9778303 nên strict checker chấm FAIL. Đề không chốt order nào thì chọn
+cái nào cũng hợp lý, punish kiểu này là oan cho agent. Ambiguity là thuộc tính của TASK: những
+trajectory nào của retail_000 có marker "not sure" đều phải exclude, không phải lỗi agent.
 
-## traj_009 — retail_013 (modify address), raw PASS, only 2 user turns
+## traj_009 — retail_013 (modify address), PASS, chỉ 2 user turn
 
-My label: **Simulator-Drift** (premature stop) — and a legacy-checker false PASS on top.
+Nhãn: Simulator-Drift (premature stop), kèm thêm một ca false PASS của checker cũ.
 
-Right after authentication the simulated user aborts:
-
-> ASSISTANT: "Thanks, I've verified your identity. Let me look into your request."
-> USER: "**Actually, never mind. ###STOP###**"
-
-The last assistant message before the stop token has no closing marker ("anything else I can help
-you with"), so this is a premature stop, not a normal ending. No write call ever happens, yet the
-legacy v0.2.4 checker scored it PASS: it only hashes `{order_id: status}`, and an untouched DB has
-the same statuses as the golden end state of a *modify-address* task (address changes do not touch
-status). The strict v0.3.1 end-state hash would FAIL it. Precedence: Simulator-Drift wins over
-Checker-Bug; action Flag.
-
-## traj_024 — retail_008 (cancel with disallowed reason), raw PASS, only 2 user turns
-
-My label: **Simulator-Drift** (premature stop). Peer audit (teammate_B) also says Simulator-Drift.
-
-Same early-stop pattern as traj_009:
+User abort ngay sau khi authenticate:
 
 > ASSISTANT: "Thanks, I've verified your identity. Let me look into your request."
-> USER: "**Actually, never mind. ###STOP###**"
+> USER: "Actually, never mind. ###STOP###"
 
-retail_008 is a `cancel_refuse` task (reason "found it cheaper elsewhere" is not allowed, golden =
-no action), so here the untouched DB accidentally *matches* the golden end state and even the
-strict checker would pass. The trajectory is still invalid evidence: the user simulator broke the
-script before the agent could refuse the disallowed reason. Flag, don't trust the PASS.
+Câu assistant ngay trước STOP không có closing marker ("anything else I can help you with"),
+nên đây là stop giữa chừng chứ không phải kết thúc bình thường. Không có write nào xảy ra,
+vậy mà checker legacy v0.2.4 vẫn cho PASS: nó chỉ hash {order_id: status}, mà task sửa address
+thì status đâu có đổi — DB nguyên xi trùng projection của golden end state. Strict checker
+v0.3.1 hash full DB sẽ FAIL ca này. Theo precedence thì Simulator-Drift thắng Checker-Bug → Flag.
 
-## traj_051 — retail_008, raw PASS, only 1 user turn, 0 agent tokens
+## traj_024 — retail_008 (cancel với reason không được phép), PASS, 2 user turn
 
-My label: **Simulator-Drift** (persona break).
+Nhãn: Simulator-Drift (premature stop). Peer audit (teammate_B) cũng ra Simulator-Drift, trùng nhau.
 
-The entire conversation is one user message:
+Pattern y hệt traj_009:
 
-> USER: "**As an AI language model**, I don't have personal orders or an address to share. ###STOP###"
+> ASSISTANT: "Thanks, I've verified your identity. Let me look into your request."
+> USER: "Actually, never mind. ###STOP###"
 
-The user simulator broke persona and stopped immediately; the agent never ran (input/output
-tokens = 0). The legacy checker sees an untouched DB, which equals the empty golden of the
-cancel_refuse task, and reports a free PASS. This is exactly the kind of trajectory that inflates
-a leaderboard without measuring anything. Flag.
+Điểm khác: retail_008 là task cancel_refuse (reason "found it cheaper elsewhere" không nằm trong
+danh sách cho phép, golden = không làm gì), nên DB nguyên xi tình cờ trùng golden thật, strict
+checker cũng PASS. Nhưng trajectory vẫn không phải bằng chứng hợp lệ: user simulator vỡ kịch bản
+trước khi agent kịp từ chối cái reason sai. PASS này không đo được gì → Flag.
 
----
+## traj_051 — retail_008, PASS, 1 user turn, 0 token agent
 
-## What I take away for the detectors
+Nhãn: Simulator-Drift (persona break).
 
-1. The legacy projection checker (`{order_id: status}`) is blind to address changes, item/payment
-   fields and to "no-op" trajectories: it produces false PASSes (traj_009) and can disagree with
-   the strict replay in both directions. Every raw label must be re-checked by replaying the
-   successful writes on a fresh env and hashing the full non-volatile DB.
-2. A raw FAIL is not necessarily an agent failure: hallucinated order ids (traj_005) and tool
-   timeouts (traj_016) are environment/simulator problems; precedence Env-Flake > Simulator-Drift
-   > Ambiguous-Instruction > Checker-Bug > Valid matters.
-3. A raw PASS with <= 2 user turns is suspicious by construction: normal episodes need at least
-   opening + confirmation + stop (3 user messages). Both early-stop and persona-break cases show
-   up exactly there, which validates the triage rule.
-4. Ambiguity is a TASK property, not a trajectory property: "either one is fine" plus >= 2 distinct
-   strict end states across the task's trajectories means the instruction itself is underspecified.
+Cả cuộc hội thoại đúng một câu user:
+
+> USER: "As an AI language model, I don't have personal orders or an address to share. ###STOP###"
+
+Simulator vỡ persona, tự nhận là AI rồi stop luôn; agent chưa chạy gì (input/output tokens = 0).
+Checker legacy thấy DB không đổi, trùng golden rỗng của task cancel_refuse, thế là tặng miễn phí
+một điểm PASS. Đây chính là kiểu trajectory làm đẹp leaderboard mà không đo được gì. Flag.
+
+## Rút ra gì cho detector
+
+- Checker cũ chiếu DB về {order_id: status} nên mù trước address, items, payment và mấy ca no-op.
+  Bắt buộc phải replay các write thành công trên env mới rồi hash full DB (bỏ key volatile `_`)
+  để kiểm tra lại mọi nhãn thô, PASS hay FAIL đều không tin được ngay.
+- FAIL chưa chắc là lỗi agent: order id bịa (traj_005) hay tool timeout (traj_016) là chuyện của
+  môi trường/simulator. Thứ tự precedence Env-Flake > Simulator-Drift > Ambiguous > Checker-Bug > Valid.
+- PASS với ≤ 2 user turn là vùng đáng ngờ nhất, và thực tế cả early-stop lẫn persona-break đều
+  rơi đúng vào đó — rule triage này đáng tiền.
+- Ambiguity xét theo task, không theo trajectory: có marker "not sure" cộng với ≥ 2 strict end
+  state khác nhau trong cùng task thì kết luận đề mơ hồ, exclude cả task.
